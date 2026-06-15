@@ -42,29 +42,63 @@ export function isPastSessionStart(): boolean {
   return h > 5 || (h === 5 && m >= 30);
 }
 
-/** Fetch all perpetual futures tickers from Delta */
+/**
+ * Fetch all perpetual futures tickers from Delta Exchange India.
+ *
+ * FIX: The correct param name is `contract_type` (singular), not `contract_types`.
+ * Using the wrong name silently returns ALL product types (or an empty result),
+ * causing the perps array to be empty and Gainers/Losers to show "No data".
+ */
 export async function fetchAllTickers(): Promise<Ticker[]> {
-  const res = await fetch(`${DELTA_BASE}/tickers?contract_types=perpetual_futures`);
+  const res = await fetch(`${DELTA_BASE}/tickers?contract_type=perpetual_futures`);
+  if (!res.ok) throw new Error(`Tickers fetch failed: ${res.status}`);
   const data = await res.json();
-  return (data.result || []) as Ticker[];
+  const result = (data.result || []) as Ticker[];
+
+  // Safety: if API returned 0 items with the typed param, fall back to unfiltered
+  // and filter client-side by symbol pattern (XXXUSD / XXXUSDT, no options C-/P-)
+  if (result.length === 0) {
+    const fallback = await fetch(`${DELTA_BASE}/tickers`);
+    if (!fallback.ok) throw new Error(`Tickers fallback failed: ${fallback.status}`);
+    const fb = await fallback.json();
+    return ((fb.result || []) as Ticker[]).filter(
+      t => !t.symbol.includes('C-') && !t.symbol.includes('P-') &&
+           (t.symbol.endsWith('USD') || t.symbol.endsWith('USDT'))
+    );
+  }
+
+  return result;
 }
 
 /**
  * Fetch the daily candle open price for a symbol.
  * The daily candle starts at midnight UTC = 5:30 AM IST.
- * Returns null if unavailable.
+ *
+ * FIX: Delta Exchange India /v2/history/candles uses `start_time` and `end_time`
+ * as query params — NOT `start` and `end`. Using wrong param names causes the API
+ * to return 0 candles, so open is never fetched and pct collapses to 0 for all symbols.
  */
 export async function fetchDailyOpen(symbol: string): Promise<number | null> {
   try {
     const start = getTodayUTCMidnightSeconds();
     const end = Math.floor(Date.now() / 1000);
+
     const res = await fetch(
-      `${DELTA_BASE}/history/candles?resolution=1d&symbol=${symbol}&start=${start}&end=${end}`
+      // ✅ Correct param names: start_time / end_time
+      `${DELTA_BASE}/history/candles?resolution=1d&symbol=${symbol}&start_time=${start}&end_time=${end}`
     );
+    if (!res.ok) return null;
+
     const data = await res.json();
     const candles = data.result || [];
+
     if (candles.length > 0) {
-      const open = parseFloat(candles[0].open || candles[0][1] || '0');
+      // Candles can come back as objects { open, high, low, close, volume, time }
+      // OR as arrays [time, open, high, low, close, volume] depending on version
+      const c = candles[0];
+      const open = typeof c === 'object' && !Array.isArray(c)
+        ? parseFloat(c.open || '0')
+        : parseFloat(c[1] || '0'); // index 1 = open in OHLCV array
       if (open > 0) return open;
     }
     return null;
@@ -99,18 +133,13 @@ export function saveBaseline(store: BaselineStore): void {
 }
 
 /**
- * Get the accurate Session% for symbols using daily candle opens.
- * 
- * THE FIX: t.open from Delta's tickers API is a 24h rolling open (the price
- * 24 hours ago from now). For Session% from 5:30 AM IST (= midnight UTC), we
- * need the daily candle open — which is the price at exactly midnight UTC.
+ * Compute session % for all tickers since 5:30 AM IST (midnight UTC).
  *
  * Strategy:
- * 1. Sort all tickers by rough % using t.open as a proxy
- * 2. Take top 30 / bottom 30 candidates (wider net to ensure correct top 10)
- * 3. Fetch daily candle opens for those ~60 symbols (deduped)
- * 4. Cache in localStorage (resets daily)
- * 5. Re-sort with accurate session% and return top 10 / bottom 10
+ * 1. Use `t.open` from the tickers API as a rough proxy to rank top/bottom 30
+ * 2. Fetch accurate daily candle open for those ~60 candidates
+ * 3. Cache in localStorage, reset daily
+ * 4. Re-sort and return top 10 gainers / top 10 losers
  */
 export async function computeSessionPercentages(tickers: Ticker[]): Promise<{
   gainers: TickerResult[];
@@ -131,13 +160,18 @@ export async function computeSessionPercentages(tickers: Ticker[]): Promise<{
   let baseline = loadBaseline();
   if (baseline.date !== todayKey) baseline = { date: todayKey, data: {} };
 
-  // Filter valid perp symbols
+  // Filter: valid perpetuals with a real price
   const perps = tickers.filter(t => {
     const price = parseFloat(t.mark_price || t.close || '0');
-    return price > 0 && t.symbol && !t.symbol.includes('C-') && !t.symbol.includes('P-');
+    return price > 0 && t.symbol &&
+      !t.symbol.includes('C-') && !t.symbol.includes('P-');
   });
 
-  // Rough sort using t.open (24h rolling) to find candidates
+  if (perps.length === 0) {
+    return { gainers: [], losers: [], sessionLabel: 'Since 5:30 AM IST' };
+  }
+
+  // Rough sort using t.open (24h rolling) to pick candidate pool
   const roughSorted = perps.map(t => {
     const price = parseFloat(t.mark_price || t.close || '0');
     const apiOpen = parseFloat(t.open || '0');
@@ -146,7 +180,7 @@ export async function computeSessionPercentages(tickers: Ticker[]): Promise<{
   });
   roughSorted.sort((a, b) => b.roughPct - a.roughPct);
 
-  // Take top 30 and bottom 30 as candidates (wider net for accurate ranking)
+  // Wider net: top 30 + bottom 30
   const candidateUp = roughSorted.slice(0, 30);
   const candidateDown = roughSorted.slice(-30);
   const candidates = new Map<string, { t: Ticker; price: number }>();
@@ -154,21 +188,20 @@ export async function computeSessionPercentages(tickers: Ticker[]): Promise<{
     if (!candidates.has(c.t.symbol)) candidates.set(c.t.symbol, { t: c.t, price: c.price });
   }
 
-  // Fetch daily candle opens for candidates not yet in baseline
+  // Fetch candle opens only for symbols not yet cached today
   const symbolsToFetch = [...candidates.keys()].filter(sym => !baseline.data[sym]);
 
   if (symbolsToFetch.length > 0) {
-    // Batch fetch with concurrency limit of 10
     const BATCH = 10;
     for (let i = 0; i < symbolsToFetch.length; i += BATCH) {
       const batch = symbolsToFetch.slice(i, i + BATCH);
       const results = await Promise.all(batch.map(sym => fetchDailyOpen(sym)));
       batch.forEach((sym, idx) => {
         const open = results[idx];
-        if (open !== null) {
+        if (open !== null && open > 0) {
           baseline.data[sym] = open;
         } else {
-          // Fallback to t.open if candle fetch fails
+          // Fallback: use t.open from ticker (24h rolling — less accurate but beats nothing)
           const c = candidates.get(sym);
           if (c) {
             const apiOpen = parseFloat(c.t.open || '0');
@@ -180,7 +213,7 @@ export async function computeSessionPercentages(tickers: Ticker[]): Promise<{
     saveBaseline(baseline);
   }
 
-  // Compute accurate session% for candidates
+  // Final accurate sort
   const results: TickerResult[] = [];
   for (const [sym, { price }] of candidates) {
     const sessionOpen = baseline.data[sym] || price;
