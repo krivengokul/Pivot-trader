@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "CPR Trader"
+version = "1.0.0"
+id = "artifacts/cpr-trader"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24228
+
+[services.development]
+run = "pnpm --filter @workspace/cpr-trader run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/cpr-trader", "run", "build" ]
+publicDir = "artifacts/cpr-trader/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24228"
+BASE_PATH = "/"

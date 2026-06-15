@@ -1,36 +1,44 @@
-# [Project name]
+# CPR Trader
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A Delta Exchange India dashboard for intraday crypto traders. Shows real-time prices, session gainers/losers (from 5:30 AM IST), a CPR calculator, pre-trade checklist, and trade journal.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/cpr-trader run dev` — run the frontend (Vite, uses PORT env)
+- `pnpm --filter @workspace/api-server run dev` — run the API server (port 8080, not required for frontend)
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
 
 ## Stack
 
 - pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- Frontend: React + Vite (no backend required — calls Delta Exchange API directly)
+- API: Express 5 (api-server, not used by CPR Trader frontend)
+- Build: Vite
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/cpr-trader/src/pages/Dashboard.tsx` — main dashboard with gainers/losers
+- `artifacts/cpr-trader/src/utils/market.ts` — Delta Exchange API helpers + Session% fix
+- `artifacts/cpr-trader/src/pages/CPRCalc.tsx` — CPR calculator + AI analysis
+- `artifacts/cpr-trader/src/pages/Checklist.tsx` — pre-trade checklist
+- `artifacts/cpr-trader/src/pages/Journal.tsx` — trade journal (localStorage)
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- **Session% fix**: `t.open` from the Delta tickers API is a 24h *rolling* open (price 24h ago). For Session% from 5:30 AM IST, we fetch the daily OHLCV candle (`resolution=1d`) whose `open` is the price at midnight UTC = 5:30 AM IST exactly. Baselines are cached in localStorage per day to avoid re-fetching.
+- **Efficiency**: Rather than fetching candles for all ~150 symbols, we take the top 30 + bottom 30 by rough `t.open` sort, fetch their daily candles (40 deduped, 10 at a time), then re-rank to get accurate top/bottom 10.
+- **No backend**: The entire app runs client-side against the public Delta Exchange India API. No auth, no DB needed.
+- **Journal persistence**: Trade journal stored in localStorage (`cpr_trades_v2`).
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- Live price cards for BTC, ETH, SOL, XAU
+- Top 10 Gainers / Top 10 Losers since 5:30 AM IST (accurate via daily candle open)
+- CPR Calculator (Pivot, TC, BC, R1, R2, S1, S2, PDH, PDL) with bias detection
+- AI Trade Analysis (calls Anthropic API — requires user's own API key in the browser)
+- Pre-trade Checklist (6-point, score-gated)
+- Trade Journal with P&L and R:R tracking
 
 ## User preferences
 
@@ -38,7 +46,10 @@ _Populate as you build — explicit user instructions worth remembering across s
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Delta Exchange India API is public and CORS-enabled. No API key needed for read operations.
+- The daily OHLCV candle endpoint: `GET /v2/history/candles?resolution=1d&symbol={symbol}&start={midnightUTC}&end={now}`. The `open` field = price at midnight UTC = 5:30 AM IST.
+- Baselines reset daily (localStorage key includes today's IST date).
+- AI analysis in CPR Calc and Checklist calls Anthropic API directly from the browser — will fail without a valid API key set in browser (CORS may also block it; ideally route through a proxy).
 
 ## Pointers
 
