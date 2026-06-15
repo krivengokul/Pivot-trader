@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages
+name: Deploy CPR Trader to GitHub Pages
 
 on:
   push:
@@ -19,27 +19,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v3
         with:
           version: 9
-
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: pnpm
-
       - name: Install dependencies
         run: pnpm install
-
-      - name: Build
-        run: pnpm run build
+      - name: Build CPR Trader
+        run: pnpm --filter @workspace/cpr-trader run build
         env:
-          BASE_PATH: /cprtrader/
-
+          PORT: 3000
+          BASE_PATH: /Pivot-trader/
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist/public
+          path: artifacts/cpr-trader/dist/public
 
   deploy:
     needs: build
