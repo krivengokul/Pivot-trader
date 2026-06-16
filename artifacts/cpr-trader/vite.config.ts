@@ -3,8 +3,9 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 
-// BASE_PATH is set to /Pivot-trader/ by GitHub Actions env
-// Falls back to / for local dev
+// In Replit both PORT and BASE_PATH are always provided.
+// On GitHub Actions / local builds we fall back to safe defaults.
+const port = Number(process.env.PORT ?? 5173);
 const basePath = process.env.BASE_PATH ?? "/";
 
 export default defineConfig({
@@ -12,6 +13,24 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    // Replit-specific plugins only when running inside a Repl
+    ...(process.env.REPL_ID !== undefined
+      ? [
+          (await import("@replit/vite-plugin-runtime-error-modal")).default(),
+          ...(process.env.NODE_ENV !== "production"
+            ? [
+                await import("@replit/vite-plugin-cartographer").then((m) =>
+                  m.cartographer({
+                    root: path.resolve(import.meta.dirname, ".."),
+                  })
+                ),
+                await import("@replit/vite-plugin-dev-banner").then((m) =>
+                  m.devBanner()
+                ),
+              ]
+            : []),
+        ]
+      : []),
   ],
   resolve: {
     alias: {
@@ -25,14 +44,14 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
-    port: Number(process.env.PORT ?? 5173),
+    port,
     strictPort: true,
     host: "0.0.0.0",
     allowedHosts: true,
     fs: { strict: true },
   },
   preview: {
-    port: Number(process.env.PORT ?? 5173),
+    port,
     host: "0.0.0.0",
     allowedHosts: true,
   },
