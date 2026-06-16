@@ -29,7 +29,7 @@ export default function Dashboard() {
   const [tip, setTip] = useState('');
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const fetchMarket = useCallback(async () => {
+  const fetchMarket = useCallback(async (forceRefresh = false) => {
     try {
       const tickers = await fetchAllTickers();
 
@@ -51,8 +51,8 @@ export default function Dashboard() {
       });
       setWatched(watchedData);
 
-      // Compute session % using daily candle opens (THE FIX)
-      const { gainers: g, losers: l, sessionLabel: sl } = await computeSessionPercentages(tickers);
+      // Compute session % using 1h candle opens from 5:30 AM IST
+      const { gainers: g, losers: l, sessionLabel: sl } = await computeSessionPercentages(tickers, forceRefresh);
       setGainers(g);
       setLosers(l);
       setSessionLabel(sl);
@@ -124,7 +124,7 @@ export default function Dashboard() {
                 {label}
                 <span className="session-label">{sessionLabel}</span>
               </span>
-              <button className="refresh-btn" onClick={fetchMarket}>↻</button>
+              <button className="refresh-btn" onClick={() => fetchMarket(true)}>↻</button>
             </div>
             <table className="gl-table">
               <thead>
@@ -132,7 +132,7 @@ export default function Dashboard() {
                   <th>#</th>
                   <th>Symbol</th>
                   <th>Price</th>
-                  <th>Session %</th>
+                  <th>{isGainer ? 'Gain %' : 'Loss %'}</th>
                 </tr>
               </thead>
               <tbody>

@@ -50,16 +50,17 @@ export async function fetchAllTickers(): Promise<Ticker[]> {
 }
 
 /**
- * Fetch the daily candle open price for a symbol.
- * The daily candle starts at midnight UTC = 5:30 AM IST.
- * Returns null if unavailable.
+ * Fetch the session open price (5:30 AM IST = midnight UTC) for a symbol.
+ * Uses the 1h candle starting at midnight UTC — this candle is already
+ * completed by 1 AM UTC (6:30 AM IST) and reliably returns the exact
+ * 5:30 AM IST open price. Falls back to 5m candle if 1h returns nothing.
  */
 export async function fetchDailyOpen(symbol: string): Promise<number | null> {
   try {
     const start = getTodayUTCMidnightSeconds();
-    const end = Math.floor(Date.now() / 1000);
+    const end = start + 3600; // just the first hour window
     const res = await fetch(
-      `${DELTA_BASE}/history/candles?resolution=1d&symbol=${symbol}&start=${start}&end=${end}`
+      `${DELTA_BASE}/history/candles?resolution=60&symbol=${symbol}&start=${start}&end=${end}`
     );
     const data = await res.json();
     const candles = data.result || [];
@@ -67,13 +68,23 @@ export async function fetchDailyOpen(symbol: string): Promise<number | null> {
       const open = parseFloat(candles[0].open || candles[0][1] || '0');
       if (open > 0) return open;
     }
+    // Fallback: try 5m candle right at session start
+    const res2 = await fetch(
+      `${DELTA_BASE}/history/candles?resolution=5&symbol=${symbol}&start=${start}&end=${start + 300}`
+    );
+    const data2 = await res2.json();
+    const candles2 = data2.result || [];
+    if (candles2.length > 0) {
+      const open2 = parseFloat(candles2[0].open || candles2[0][1] || '0');
+      if (open2 > 0) return open2;
+    }
     return null;
   } catch {
     return null;
   }
 }
 
-const BASELINE_KEY = 'cpr_baseline_v2';
+const BASELINE_KEY = 'cpr_baseline_v3'; // v3: switched to 1h candle for accuracy
 
 interface BaselineStore {
   date: string;
@@ -112,7 +123,7 @@ export function saveBaseline(store: BaselineStore): void {
  * 4. Cache in localStorage (resets daily)
  * 5. Re-sort with accurate session% and return top 10 / bottom 10
  */
-export async function computeSessionPercentages(tickers: Ticker[]): Promise<{
+export async function computeSessionPercentages(tickers: Ticker[], forceRefresh = false): Promise<{
   gainers: TickerResult[];
   losers: TickerResult[];
   sessionLabel: string;
@@ -129,7 +140,7 @@ export async function computeSessionPercentages(tickers: Ticker[]): Promise<{
 
   const todayKey = getTodayISTKey();
   let baseline = loadBaseline();
-  if (baseline.date !== todayKey) baseline = { date: todayKey, data: {} };
+  if (baseline.date !== todayKey || forceRefresh) baseline = { date: todayKey, data: {} };
 
   // Filter valid perp symbols
   const perps = tickers.filter(t => {
