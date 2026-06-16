@@ -87,7 +87,7 @@ export async function fetchDailyOpen(symbol: string): Promise<number | null> {
   }
 }
 
-const BASELINE_KEY = 'cpr_baseline_v3'; // v3: switched to 1h candle for accuracy
+const BASELINE_KEY = 'cpr_baseline_v4'; // v4: fixed resolution string (1h), corrected candle selection
 
 interface BaselineStore {
   date: string;
