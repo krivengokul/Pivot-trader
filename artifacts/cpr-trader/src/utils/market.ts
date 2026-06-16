@@ -60,22 +60,25 @@ export async function fetchDailyOpen(symbol: string): Promise<number | null> {
     const start = getTodayUTCMidnightSeconds();
     const end = start + 3600; // just the first hour window
     const res = await fetch(
-      `${DELTA_BASE}/history/candles?resolution=60&symbol=${symbol}&start=${start}&end=${end}`
+      `${DELTA_BASE}/history/candles?resolution=1h&symbol=${symbol}&start=${start}&end=${end}`
     );
     const data = await res.json();
     const candles = data.result || [];
     if (candles.length > 0) {
-      const open = parseFloat(candles[0].open || candles[0][1] || '0');
+      // API returns candles sorted descending (newest first); find the one at session start
+      const sessionCandle = candles.find((c: Record<string,unknown>) => Number(c.time) === start) || candles[candles.length - 1];
+      const open = parseFloat(String(sessionCandle.open ?? sessionCandle[1] ?? '0'));
       if (open > 0) return open;
     }
     // Fallback: try 5m candle right at session start
     const res2 = await fetch(
-      `${DELTA_BASE}/history/candles?resolution=5&symbol=${symbol}&start=${start}&end=${start + 300}`
+      `${DELTA_BASE}/history/candles?resolution=5m&symbol=${symbol}&start=${start}&end=${start + 300}`
     );
     const data2 = await res2.json();
     const candles2 = data2.result || [];
     if (candles2.length > 0) {
-      const open2 = parseFloat(candles2[0].open || candles2[0][1] || '0');
+      const sessionCandle2 = candles2.find((c: Record<string,unknown>) => Number(c.time) === start) || candles2[candles2.length - 1];
+      const open2 = parseFloat(String(sessionCandle2.open ?? sessionCandle2[1] ?? '0'));
       if (open2 > 0) return open2;
     }
     return null;
